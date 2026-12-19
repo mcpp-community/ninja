@@ -1,12 +1,21 @@
 # Builds ninja 1.13.2 with the correction of ninja-build/ninja#2662
-# (ninja-build/ninja#2840, first commit) as the four assets xlings-res/ninja
-# publishes: a file `ninja` (`ninja.exe`) at the root of each archive.
+# (ninja-build/ninja#2840, first commit) as the five assets xlings-res/ninja
+# publishes: a file `ninja` (`ninja.exe`) at the root of each archive. Windows on
+# ARM64 is the fifth (mcpp-community/mcpp design 2026-12-18 §11.1): built
+# natively by MSVC on Windows 11 Arm, and added to the release by a dispatch
+# that names it, which uploads only the assets the release lacks, so the four
+# published archives keep the bytes their digests name.
 name: mcpp-release
 on:
   push:
     branches: ['mcpp/**']
     tags: ['*-mcpp.*']
   workflow_dispatch:
+    inputs:
+      add_to_release:
+        description: "upload to this existing release the assets it lacks (empty: build only)"
+        required: false
+        default: ""
 env:
   VERSION: 1.13.2-mcpp.1
 jobs:
@@ -19,6 +28,7 @@ jobs:
           - { id: linux-aarch64,  os: ubuntu-24.04-arm, archive: tar }
           - { id: macosx-arm64,   os: macos-15,         archive: tar }
           - { id: windows-x86_64, os: windows-2022,     archive: zip }
+          - { id: windows-aarch64, os: windows-11-arm,  archive: zip }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -51,10 +61,10 @@ jobs:
           (cd build && ./ninja_test)
           strip build/ninja
       - name: Build (windows, MSVC, static runtime)
-        if: matrix.id == 'windows-x86_64'
+        if: startsWith(matrix.id, 'windows-')
         shell: bash
         run: |
-          cmake -S . -B build -A x64
+          cmake -S . -B build -A ${{ matrix.id == 'windows-aarch64' && 'ARM64' || 'x64' }}
           cmake --build build --config Release -j4
           (cd build/Release && ./ninja_test.exe)
           cp build/Release/ninja.exe build/ninja.exe
@@ -82,6 +92,30 @@ jobs:
         with:
           name: ${{ matrix.id }}
           path: out/*
+  # The assets a release lacks, and only those: a rebuilt archive of an asset
+  # already published is not byte-identical, and the index names its digest.
+  add:
+    if: github.event_name == 'workflow_dispatch' && inputs.add_to_release != ''
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.add_to_release }}
+        run: |
+          have=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          for f in out/*; do
+            n=$(basename "$f")
+            if printf '%s\n' "$have" | grep -qx "$n"; then echo "kept  $n (published)"; continue; fi
+            gh release upload "$TAG" "$f" -R "$GITHUB_REPOSITORY"
+            echo "added $n"
+          done
   release:
     if: startsWith(github.ref, 'refs/tags/')
     needs: build

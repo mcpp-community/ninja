@@ -1,11 +1,53 @@
-# ninja 1.13.2-mcpp.1
+# ninja 1.13.2-mcpp.2
 
-This branch is ninja v1.13.2 with one correction: the first commit of
-ninja-build/ninja#2840, which replaces two iterator loops in
-`Plan::EdgeFinished` and `Plan::NodeFinished` (`src/build.cc`) with index
-loops. Loading a dyndep file while an edge finishes appends to the containers
-those loops walk, which invalidates their iterators (ninja-build/ninja#2662).
+This branch is ninja v1.13.2 with two additions; `src/` is upstream's otherwise.
 
-`ninja --version` answers `1.13.2-mcpp.1`. The workflow `mcpp-release` builds
-the five assets published at xlings-res/ninja under the same version (Windows on ARM64 from 2026-12-20). The
-branch ends when an upstream release contains the correction.
+**One correction**: the first commit of ninja-build/ninja#2840, which replaces two iterator loops in
+`Plan::EdgeFinished` and `Plan::NodeFinished` (`src/build.cc`) with index loops. Loading a dyndep file while an edge
+finishes appends to the containers those loops walk, which invalidates their iterators (ninja-build/ninja#2662). It
+goes when an upstream release contains it. The module and the program are built from the same corrected source;
+`tests/module.cpp` holds a graph that runs into it, and `mcpp test --profile asan` fails on that graph without it.
+
+**A library** (from 1.13.2-mcpp.2): `mcpp.toml` builds `modules/ninja.cppm`, the C++ module `ninja`, and the program
+`ninja` from the same sources. `src/` has one line for it, `g_fatal_handler`: what takes the text of a `Fatal()` in a
+program that must not be ended by it.
+
+## The module
+
+```toml
+[dependencies]
+mcpplibs.ninja = "1.13.2-mcpp.2"
+```
+
+```cpp
+import ninja;
+
+auto dir = ninja::BuildDir::Open("target/x86_64-linux-gnu/0123");   // its graph and its two logs, or why not
+auto outcome = (*dir)->Build({"bin/app"}, config, status, std::move(runner));
+```
+
+It exports ninja's own types under their names in `ninja::`, and `ninja::BuildDir`, which does with them what ninja's
+`main` does, without a process of its own and without changing the program's directory:
+
+| `ninja`, started as a program | the module |
+|---|---|
+| `ninja -C <dir> -f <graph> <goals>` | `BuildDir::Open(dir, {.graph = …})`, `Build(goals, config, status, runner)` |
+| `-j`, `-k`, `-v`, `-n`, `--quiet` | `BuildConfig` |
+| `-d explain`, `-d keeprsp`, `-d keepdepfile` | `g_explaining`, `g_keep_rsp`, `g_keep_depfile` |
+| its children, their output, an interrupt | a `CommandRunner` of the program's |
+| `NINJA_STATUS` and the lines it prints | a `Status`; `Reporter` is one with text for its messages |
+| `-t deps` | `DependenciesOf(goals)` |
+| `-t commands` | `EdgesOf(goals)` |
+| `-t clean`, `-t cleandead` | `Clean`, `CleanDead` |
+| `ninja: fatal: …` and exit status 1 | the text, as the answer of the call |
+
+The logs are the ones the program writes, so a directory may be built by either. One build runs at a time: ninja
+keeps its pools and its `-d` topics in the program's own state. A graph's memory is given back when the process ends,
+not when its `BuildDir` does, as ninja has it.
+
+`mcpp test` runs the module's cases (`tests/`); upstream's own are built by `CMakeLists.txt` as before.
+
+## The program's release
+
+`ninja --version` answers the branch's version. The workflow `mcpp-release` builds the five assets published at
+xlings-res/ninja under the same version (Windows on ARM64 from 2026-12-20) with CMake.

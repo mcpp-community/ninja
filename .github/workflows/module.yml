@@ -1,0 +1,26 @@
+# The module `ninja` (modules/ninja.cppm) and its cases, by mcpp, on each system.
+name: module
+on:
+  push: { branches: ['mcpp/[0-9]*'] }   # a release line; its pull requests run by themselves
+  pull_request:
+permissions: { contents: read }
+concurrency: { group: 'module-${{ github.ref }}', cancel-in-progress: true }
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2022, macos-15] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mcpp-community/setup-mcpp@v1
+      - run: mcpp build
+      - run: mcpp test
+      - name: The same cases as an ok image
+        if: matrix.os == 'ubuntu-24.04'
+        run: mcpp test --target x86_64-openkal
+      - name: The same cases under AddressSanitizer, which judges the branch's correction
+        if: matrix.os == 'ubuntu-24.04'
+        env: { ASAN_OPTIONS: detect_leaks=0 }   # ninja leaves a graph's memory to the end of the process
+        run: mcpp test --profile asan

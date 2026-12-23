@@ -1,0 +1,50 @@
+# ninja as a package: the library mcpp builds with in its own process (`import ninja;`, modules/ninja.cppm), and the
+# program. Upstream's CMakeLists.txt and configure.py stay as they are and build the program alone.
+[package]
+name        = "ninja"
+namespace   = "mcpplibs"
+version     = "1.13.2-mcpp.2"
+description = "ninja, the small build system with a focus on speed, as a C++ module and as its program"
+license     = "Apache-2.0"
+repo        = "https://github.com/mcpp-community/ninja"
+standard    = "c++23"
+mcpp        = ">=2026.11.27.1"
+
+[build]
+# depfile_parser.cc and lexer.cc are what re2c makes of the .in.cc beside them, as upstream keeps them.
+sources = [
+  "modules/ninja.cppm",
+  "src/build.cc", "src/build_log.cc", "src/clean.cc", "src/clparser.cc", "src/debug_flags.cc", "src/depfile_parser.cc",
+  "src/deps_log.cc", "src/disk_interface.cc", "src/dyndep.cc", "src/dyndep_parser.cc", "src/edit_distance.cc",
+  "src/elide_middle.cc", "src/eval_env.cc", "src/graph.cc", "src/graphviz.cc", "src/jobserver.cc", "src/json.cc",
+  "src/lexer.cc", "src/line_printer.cc", "src/manifest_parser.cc", "src/metrics.cc", "src/missing_deps.cc",
+  "src/parser.cc", "src/real_command_runner.cc", "src/state.cc", "src/status_printer.cc", "src/string_piece_util.cc",
+  "src/util.cc", "src/version.cc",
+]
+
+[target.'cfg(windows)'.build]
+sources  = ["src/includes_normalize-win32.cc", "src/jobserver-win32.cc", "src/msvc_helper-win32.cc", "src/msvc_helper_main-win32.cc", "src/minidump-win32.cc", "src/subprocess-win32.cc", "src/getopt.c"]
+cxxflags = ["-DNOMINMAX", "-D_CRT_SECURE_NO_WARNINGS"]
+
+[target.'cfg(not(windows))'.build]
+sources  = ["src/jobserver-posix.cc", "src/subprocess-posix.cc"]
+
+[lib]
+path = "modules/ninja.cppm"
+
+[targets.libninja]
+kind = "lib"
+
+[targets.ninja]
+kind = "bin"
+main = "src/ninja.cc"
+
+[dev-dependencies]
+mcpplibs.mtest = "0.11.7"
+
+# `mcpp test --profile asan`: what the branch corrects in ninja's plan is a use of memory given back, which most often
+# ends well (tests/module.cpp).
+[profile.asan]
+debug            = "lines"
+dialect_cxxflags = ["-fsanitize=address"]
+ldflags          = ["-fsanitize=address"]

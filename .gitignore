@@ -48,3 +48,8 @@
 # Visual Studio files
 /.vs/
 /out/
+
+# mcpp
+/target/
+/mcpp.lock
+/.mcpp/

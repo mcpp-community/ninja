@@ -44,6 +44,12 @@ NORETURN void Fatal(const char* msg, ...);
 /// which writes the text and ends the process.
 extern void (*g_fatal_handler)(const char* msg);
 
+/// Whether the system the program runs upon is Windows: its two separators, its
+/// quoting of a command's words. It is what the program was built for, and a
+/// program built once for several systems (modules/ninja.cppm, as an ok image)
+/// sets it when it starts.
+extern bool g_windows_host;
+
 // Have a generic fall-through for different versions of C/C++.
 #if __has_cpp_attribute(fallthrough)
 #  define NINJA_FALLTHROUGH [[fallthrough]]

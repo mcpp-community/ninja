@@ -66,6 +66,12 @@ using namespace std;
 
 void (*g_fatal_handler)(const char* msg) = nullptr;
 
+#ifdef _WIN32
+bool g_windows_host = true;
+#else
+bool g_windows_host = false;
+#endif
+
 void Fatal(const char* msg, ...) {
   va_list ap;
   if (g_fatal_handler) {
@@ -140,11 +146,7 @@ void CanonicalizePath(string* path, uint64_t* slash_bits) {
 }
 
 static bool IsPathSeparator(char c) {
-#ifdef _WIN32
-  return c == '/' || c == '\\';
-#else
-  return c == '/';
-#endif
+  return c == '/' || (c == '\\' && g_windows_host);
 }
 
 void CanonicalizePath(char* path, size_t* len, uint64_t* slash_bits) {
@@ -164,19 +166,14 @@ void CanonicalizePath(char* path, size_t* len, uint64_t* slash_bits) {
   // For absolute paths, skip the leading directory separator
   // as this one should never be removed from the result.
   if (IsPathSeparator(*src)) {
-#ifdef _WIN32
     // Windows network path starts with //
-    if (src + 2 <= end && IsPathSeparator(src[1])) {
+    if (g_windows_host && src + 2 <= end && IsPathSeparator(src[1])) {
       src += 2;
       dst += 2;
     } else {
       ++src;
       ++dst;
     }
-#else
-    ++src;
-    ++dst;
-#endif
     dst_start = dst;
   } else {
     // For relative paths, skip any leading ../ as these are quite common
@@ -194,27 +191,27 @@ void CanonicalizePath(char* path, size_t* len, uint64_t* slash_bits) {
   int component_count = 0;
   char* dst0 = dst;
   for (; src < end; src = src_next) {
-#ifndef _WIN32
-    // Use memchr() for faster lookups thanks to optimized C library
-    // implementation. `hyperfine canon_perftest` shows a significant
-    // difference (e,g, 484ms vs 437ms).
-    const char* next_sep =
-        static_cast<const char*>(::memchr(src, '/', end - src));
-    if (!next_sep) {
-      // This is the last component, will be handled out of the loop.
-      break;
+    const char* next_sep;
+    if (!g_windows_host) {
+      // Use memchr() for faster lookups thanks to optimized C library
+      // implementation. `hyperfine canon_perftest` shows a significant
+      // difference (e,g, 484ms vs 437ms).
+      next_sep = static_cast<const char*>(::memchr(src, '/', end - src));
+      if (!next_sep) {
+        // This is the last component, will be handled out of the loop.
+        break;
+      }
+    } else {
+      // Need to check for both '/' and '\\' so do not use memchr().
+      // Cannot use strpbrk() because end[0] can be \0 or something else!
+      next_sep = src;
+      while (next_sep != end && !IsPathSeparator(*next_sep))
+        ++next_sep;
+      if (next_sep == end) {
+        // This is the last component, will be handled out of the loop.
+        break;
+      }
     }
-#else
-    // Need to check for both '/' and '\\' so do not use memchr().
-    // Cannot use strpbrk() because end[0] can be \0 or something else!
-    const char* next_sep = src;
-    while (next_sep != end && !IsPathSeparator(*next_sep))
-      ++next_sep;
-    if (next_sep == end) {
-      // This is the last component, will be handled out of the loop.
-      break;
-    }
-#endif
     // Position for next loop iteration.
     src_next = next_sep + 1;
     // Length of the component, excluding trailing directory.
@@ -297,11 +294,10 @@ void CanonicalizePath(char* path, size_t* len, uint64_t* slash_bits) {
   }
 
   *len = dst - start;  // dst points after the trailing char here.
-#ifdef _WIN32
   uint64_t bits = 0;
   uint64_t bits_mask = 1;
 
-  for (char* c = start; c < start + *len; ++c) {
+  for (char* c = start; g_windows_host && c < start + *len; ++c) {
     switch (*c) {
       case '\\':
         bits |= bits_mask;
@@ -313,9 +309,6 @@ void CanonicalizePath(char* path, size_t* len, uint64_t* slash_bits) {
   }
 
   *slash_bits = bits;
-#else
-  *slash_bits = 0;
-#endif
 }
 
 static inline bool IsKnownShellSafeCharacter(char ch) {

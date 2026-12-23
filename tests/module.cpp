@@ -1,6 +1,7 @@
 // The module as a program that builds in its own process uses it (modules/ninja.cppm).
 import std;
 import ninja;
+import mcpplibs.os.platform;
 import mcpplibs.mtest;
 
 using namespace mcpplibs::mtest;
@@ -107,6 +108,7 @@ UTest ABuildDirectoryIsBroughtUpToDateWhereItIs{"BuildDir.ABuildDirectoryIsBroug
   expect(fatal(read.has_value() and eq(read->size(), std::size_t{1})));
   expect(eq(read->front().inputs, std::vector<std::string>{"a", "extra.h"}));
   expect(read->front().valid);
+  expect((*graph)->UpToDate({}).value_or(false) and !(*graph)->UpToDate({"broken"}).value_or(true));
   const auto edges = (*graph)->EdgesOf({"c"});
   expect(fatal(edges.has_value() and eq(edges->size(), std::size_t{2})));
   expect(eq(edges->front()->EvaluateCommand(), std::string("copy a b"))) << "an edge comes after those it needs";
@@ -133,6 +135,55 @@ UTest WhatFailsIsGivenBack{"BuildDir.WhatFailsIsGivenBack", [] {
   dir.write("build.ninja", "rule r\n  command\n");
   const auto unreadable = ninja::BuildDir::Open(dir.at.string());
   expect(!unreadable and unreadable.error().contains("build.ninja:2")) << (unreadable ? "" : unreadable.error());
+}};
+
+// What a system decides is asked of the one the program runs upon: an ok image is one file for all of them.
+UTest TheRulesAreThoseOfTheHost{"BuildDir.TheRulesAreThoseOfTheHost", [] {
+  const bool host = ninja::g_windows_host;
+  expect(eq(host, mcpplibs::os::host() == mcpplibs::os::platform::windows));
+  const auto command = [](bool windows) {
+    ninja::g_windows_host = windows;
+    const Dir dir;
+    dir.write("build.ninja", "rule cc\n  command = cc $in -o $out\nbuild out\\a.o: cc src\\.\\a$ b.c C$:/d.c\n");
+    auto graph = ninja::BuildDir::Open(dir.at.string(), {.read_only = true});
+    if (!graph) return graph.error();
+    const auto edges = (*graph)->EdgesOf({windows ? "out/a.o" : "out\\a.o"});
+    return edges && edges->size() == 1 ? edges->front()->EvaluateCommand() : std::string("no edge");
+  };
+  const auto windows = command(true), posix = command(false);
+  std::string path = "C:\\x\\..\\y";
+  std::uint64_t slashes = 0;
+  ninja::g_windows_host = true;
+  ninja::CanonicalizePath(&path, &slashes);
+  ninja::g_windows_host = host;
+  expect(eq(windows, std::string("cc \"src\\a b.c\" C:/d.c -o out\\a.o")));
+  expect(eq(posix, std::string("cc 'src\\.\\a b.c' 'C:/d.c' -o 'out\\a.o'")));
+  expect(eq(path, std::string("C:/y")));
+}};
+
+// A program builds several directories at once, each in a thread of its own.
+UTest DirectoriesAreBuiltAtOnce{"BuildDir.DirectoriesAreBuiltAtOnce", [] {
+  constexpr int kDirs = 4, kSteps = 200;
+  std::vector<std::string> said(kDirs);
+  {
+    std::vector<std::jthread> builds;
+    for (int d = 0; d < kDirs; ++d)
+      builds.emplace_back([&, d] {
+        const Dir dir;
+        std::string graph = "rule copy\n  command = copy $in $out\n  depfile = $out.d\n  deps = gcc\n";
+        for (int i = 0; i < kSteps; ++i) graph += std::format("build s{}: copy s{}\n", i + 1, i);
+        dir.write("build.ninja", graph);
+        dir.write("s0", std::format("text {}", d));
+        dir.write("extra.h", "");
+        std::vector<std::string> ran;
+        Told told;
+        auto opened = ninja::BuildDir::Open(dir.at.string());
+        if (!opened) { said[d] = opened.error(); return; }
+        const auto outcome = (*opened)->Build({}, ninja::BuildConfig{}, told, std::make_unique<Commands>(dir.at, &ran));
+        said[d] = std::format("{} {} {}", static_cast<int>(outcome.status), ran.size(), dir.read(std::format("s{}", kSteps).c_str()));
+      });
+  }
+  for (int d = 0; d < kDirs; ++d) expect(eq(said[d], std::format("0 {} text {}", kSteps, d)));
 }};
 
 // The branch's correction (ninja-build/ninja#2662). `n` finishes; the edge of the dyndep file `dd`, which waited for it

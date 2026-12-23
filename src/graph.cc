@@ -486,11 +486,10 @@ std::string EdgeEnv::MakePathList(const Node* const* const span,
       result.push_back(sep);
     const string& path = (*i)->PathDecanonicalized();
     if (escape_in_out_ == kShellEscape) {
-#ifdef _WIN32
-      GetWin32EscapedString(path, &result);
-#else
-      GetShellEscapedString(path, &result);
-#endif
+      if (g_windows_host)
+        GetWin32EscapedString(path, &result);
+      else
+        GetShellEscapedString(path, &result);
     } else {
       result.append(path);
     }
@@ -579,7 +578,9 @@ bool Edge::maybe_phonycycle_diagnostic() const {
 // static
 string Node::PathDecanonicalized(const string& path, uint64_t slash_bits) {
   string result = path;
-#ifdef _WIN32
+  // No bit is set where the host has one separator (CanonicalizePath).
+  if (slash_bits == 0)
+    return result;
   uint64_t mask = 1;
   for (char* c = &result[0]; (c = strchr(c, '/')) != NULL;) {
     if (slash_bits & mask)
@@ -587,7 +588,6 @@ string Node::PathDecanonicalized(const string& path, uint64_t slash_bits) {
     c++;
     mask <<= 1;
   }
-#endif
   return result;
 }
 
@@ -792,11 +792,10 @@ std::vector<std::string> InputsCollector::GetInputsAsStrings(
     std::string unescaped = input->PathDecanonicalized();
     if (shell_escape) {
       std::string path;
-#ifdef _WIN32
-      GetWin32EscapedString(unescaped, &path);
-#else
-      GetShellEscapedString(unescaped, &path);
-#endif
+      if (g_windows_host)
+        GetWin32EscapedString(unescaped, &path);
+      else
+        GetShellEscapedString(unescaped, &path);
       result.push_back(std::move(path));
     } else {
       result.push_back(std::move(unescaped));

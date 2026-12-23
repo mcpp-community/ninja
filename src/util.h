@@ -39,6 +39,11 @@
 /// Log a fatal message and exit.
 NORETURN void Fatal(const char* msg, ...);
 
+/// What takes the text of a Fatal() in a program that is not ninja and must not
+/// be ended by it (modules/ninja.cppm). It does not return. Null: ninja's own,
+/// which writes the text and ends the process.
+extern void (*g_fatal_handler)(const char* msg);
+
 // Have a generic fall-through for different versions of C/C++.
 #if __has_cpp_attribute(fallthrough)
 #  define NINJA_FALLTHROUGH [[fallthrough]]

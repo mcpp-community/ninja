@@ -64,8 +64,17 @@
 
 using namespace std;
 
+void (*g_fatal_handler)(const char* msg) = nullptr;
+
 void Fatal(const char* msg, ...) {
   va_list ap;
+  if (g_fatal_handler) {
+    char text[1024];
+    va_start(ap, msg);
+    vsnprintf(text, sizeof text, msg, ap);
+    va_end(ap);
+    g_fatal_handler(text);
+  }
   fprintf(stderr, "ninja: fatal: ");
   va_start(ap, msg);
   vfprintf(stderr, msg, ap);

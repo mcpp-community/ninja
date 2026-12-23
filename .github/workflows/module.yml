@@ -1,7 +1,7 @@
 # The module `ninja` (modules/ninja.cppm) and its cases, by mcpp, on each system.
 name: module
 on:
-  push: { branches: ['mcpp/**'] }
+  push: { branches: ['mcpp/[0-9]*'] }   # a release line; its pull requests run by themselves
   pull_request:
 permissions: { contents: read }
 concurrency: { group: 'module-${{ github.ref }}', cancel-in-progress: true }

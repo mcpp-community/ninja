@@ -8,6 +8,7 @@ description = "ninja, the small build system with a focus on speed, as a C++ mod
 license     = "Apache-2.0"
 repo        = "https://github.com/mcpp-community/ninja"
 standard    = "c++23"
+mcpp        = ">=2026.11.27.1"
 
 [build]
 # depfile_parser.cc and lexer.cc are what re2c makes of the .in.cc beside them, as upstream keeps them.
@@ -40,3 +41,10 @@ main = "src/ninja.cc"
 
 [dev-dependencies]
 mcpplibs.mtest = "0.11.7"
+
+# `mcpp test --profile asan`: what the branch corrects in ninja's plan is a use of memory given back, which most often
+# ends well (tests/module.cpp).
+[profile.asan]
+debug            = "lines"
+dialect_cxxflags = ["-fsanitize=address"]
+ldflags          = ["-fsanitize=address"]

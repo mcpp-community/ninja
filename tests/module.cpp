@@ -134,3 +134,36 @@ UTest WhatFailsIsGivenBack{"BuildDir.WhatFailsIsGivenBack", [] {
   const auto unreadable = ninja::BuildDir::Open(dir.at.string());
   expect(!unreadable and unreadable.error().contains("build.ninja:2")) << (unreadable ? "" : unreadable.error());
 }};
+
+// The branch's correction (ninja-build/ninja#2662). `n` finishes; the edge of the dyndep file `dd`, which waited for it
+// with nothing to do, finishes with it; the file is loaded, and names `n` as an input of `out`: `n` gains a consumer
+// while its consumers are walked. They are eight, so that the ninth moves the vector that holds them. A walk that goes
+// on where they were most often still ends well, so the profile `asan` is what judges this case.
+UTest AConsumerIsFoundWhileTheConsumersAreWalked{"BuildDir.AConsumerIsFoundWhileTheConsumersAreWalked", [] {
+  constexpr int kOthers = 7;
+  const Dir dir;
+  std::string graph = "rule copy\n  command = copy $in $out\nbuild n: copy a\nbuild dd: copy dd.in || n\n"
+                      "build out: copy b || dd\n  dyndep = dd\n";
+  for (int i = 0; i < kOthers; ++i) graph += std::format("build o{}: copy b | n\n", i);
+  dir.write("build.ninja", graph);
+  dir.write("dd.in", "ninja_dyndep_version = 1\nbuild out: dyndep | n\n");
+  dir.write("a", "text");
+  dir.write("b", "text");
+  const auto build = [&] {
+    std::vector<std::string> ran;
+    auto opened = ninja::BuildDir::Open(dir.at.string());
+    expect(fatal(opened.has_value())) << (opened ? "" : opened.error());
+    Told told;
+    const auto outcome = (*opened)->Build({}, ninja::BuildConfig{}, told, std::make_unique<Commands>(dir.at, &ran));
+    expect(eq(static_cast<int>(outcome.status), 0)) << outcome.why << told.said;
+    std::ranges::sort(ran);
+    return ran;
+  };
+  std::vector<std::string> expected{"copy a n", "copy b out"};
+  for (int i = 0; i < kOthers; ++i) expected.push_back(std::format("copy b o{}", i));
+  std::ranges::sort(expected);
+  expect(eq(build().size(), expected.size() + 1));
+
+  fs::last_write_time(dir.at / "a", fs::file_time_type::clock::now() + std::chrono::hours{1});
+  expect(eq(build(), expected)) << "every consumer of `n`, the one found last with them, and not `dd`";
+}};

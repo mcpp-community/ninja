@@ -20,3 +20,7 @@ jobs:
       - name: The same cases as an ok image
         if: matrix.os == 'ubuntu-24.04'
         run: mcpp test --target x86_64-openkal
+      - name: The same cases under AddressSanitizer, which judges the branch's correction
+        if: matrix.os == 'ubuntu-24.04'
+        env: { ASAN_OPTIONS: detect_leaks=0 }   # ninja leaves a graph's memory to the end of the process
+        run: mcpp test --profile asan

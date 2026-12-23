@@ -35,7 +35,7 @@ struct Commands : ninja::CommandRunner {
     std::string verb, from, to;
     words >> verb >> from >> to;
     if (verb == "copy") {
-      fs::copy_file(dir / from, dir / to, fs::copy_options::overwrite_existing);
+      std::ofstream(dir / to, std::ios::binary) << std::ifstream(dir / from, std::ios::binary).rdbuf();
       if (const auto depfile = edge->GetUnescapedDepfile(); !depfile.empty())
         std::ofstream(dir / depfile) << to << ": " << from << " extra.h\n";
       r.status = ninja::ExitSuccess;

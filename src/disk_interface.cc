@@ -39,18 +39,12 @@ using namespace std;
 namespace {
 
 string DirName(const string& path) {
-#ifdef _WIN32
-  static const char kPathSeparators[] = "\\/";
-#else
-  static const char kPathSeparators[] = "/";
-#endif
-  static const char* const kEnd = kPathSeparators + sizeof(kPathSeparators) - 1;
+  const char* const separators = g_windows_host ? "\\/" : "/";
 
-  string::size_type slash_pos = path.find_last_of(kPathSeparators);
+  string::size_type slash_pos = path.find_last_of(separators);
   if (slash_pos == string::npos)
     return string();  // Nothing to do.
-  while (slash_pos > 0 &&
-         std::find(kPathSeparators, kEnd, path[slash_pos - 1]) != kEnd)
+  while (slash_pos > 0 && strchr(separators, path[slash_pos - 1]) != NULL)
     --slash_pos;
   return path.substr(0, slash_pos);
 }

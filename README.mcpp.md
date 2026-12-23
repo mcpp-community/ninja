@@ -9,8 +9,10 @@ goes when an upstream release contains it. The module and the program are built 
 `tests/module.cpp` holds a graph that runs into it, and `mcpp test --profile asan` fails on that graph without it.
 
 **A library** (from 1.13.2-mcpp.2): `mcpp.toml` builds `modules/ninja.cppm`, the C++ module `ninja`, and the program
-`ninja` from the same sources. `src/` has one line for it, `g_fatal_handler`: what takes the text of a `Fatal()` in a
-program that must not be ended by it.
+`ninja` from the same sources. `src/` has two statements for it: `g_fatal_handler`, what takes the text of a `Fatal()`
+in a program that must not be ended by it, and `g_windows_host`, whether the program runs upon Windows. Upstream decides
+the host's paths and quoting when it is compiled; a program built once for several systems, as an ok image, learns its
+host when it starts (`mcpplibs.os`). What CMake builds has the value it was compiled for.
 
 ## The module
 
@@ -36,14 +38,16 @@ It exports ninja's own types under their names in `ninja::`, and `ninja::BuildDi
 | `-d explain`, `-d keeprsp`, `-d keepdepfile` | `g_explaining`, `g_keep_rsp`, `g_keep_depfile` |
 | its children, their output, an interrupt | a `CommandRunner` of the program's |
 | `NINJA_STATUS` and the lines it prints | a `Status`; `Reporter` is one with text for its messages |
+| `-n`, "no work to do" | `UpToDate(goals)` |
 | `-t deps` | `DependenciesOf(goals)` |
 | `-t commands` | `EdgesOf(goals)` |
 | `-t clean`, `-t cleandead` | `Clean`, `CleanDead` |
 | `ninja: fatal: …` and exit status 1 | the text, as the answer of the call |
 
-The logs are the ones the program writes, so a directory may be built by either. One build runs at a time: ninja
-keeps its pools and its `-d` topics in the program's own state. A graph's memory is given back when the process ends,
-not when its `BuildDir` does, as ninja has it.
+The logs are the ones the program writes, so a directory may be built by either. Several directories may be built at
+once, each by a thread of its own; the `-d` topics are the program's, and so is ninja's pool `console`, which a graph
+built beside another does not use. A graph's memory is given back when the process ends, not when its `BuildDir` does,
+as ninja has it.
 
 `mcpp test` runs the module's cases (`tests/`); upstream's own are built by `CMakeLists.txt` as before.
 

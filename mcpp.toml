@@ -39,6 +39,9 @@ kind = "lib"
 kind = "bin"
 main = "src/ninja.cc"
 
+[dependencies]
+mcpplibs.os = "0.4.22"   # which system the program runs upon, known in an ok image when it starts
+
 [dev-dependencies]
 mcpplibs.mtest = "0.11.7"
 

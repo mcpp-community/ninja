@@ -12,7 +12,12 @@
 // Nothing here ends the process or changes its directory. What ninja reports by `Fatal` is a `FatalError`, which
 // BuildDir gives back as text; the paths of a graph are taken beneath its directory by the disk interface.
 //
-// One build at a time: ninja keeps its pools and its `-d` topics (`g_explaining`, ...) in the program's own state.
+// The host is the system the program runs upon (`mcpplibs::os::host()`), which a program built once for several systems
+// (an ok image) learns when it starts: there its paths, its quoting and its time stamps are those ninja's own program
+// has on that system, and either may go on with a directory the other built.
+//
+// Several directories may be built at once, each in a thread of its own. The `-d` topics (`g_explaining`, ...) and the
+// pool `console` are the program's.
 module;
 
 #include <cstdarg>
@@ -55,6 +60,8 @@ module;
 #include "../src/version.h"
 
 export module ninja;
+
+import mcpplibs.os.platform;
 
 // --- ninja's own types ------------------------------------------------------
 
@@ -142,6 +149,8 @@ using ::EncodeJSONString;
 using ::GetProcessorCount;
 using ::GetLoadAverage;
 using ::GetTimeMillis;
+using ::StripAnsiEscapeCodes;
+using ::g_windows_host;
 using ::kNinjaVersion;
 using ::ParseVersion;
 
@@ -168,6 +177,7 @@ struct RootedDisk : RealDiskInterface {
 
   // `path` where the system finds it.
   std::string At(const std::string& path) const;
+  const std::string& root() const { return root_; }
 
  private:
   std::string root_;
@@ -212,6 +222,9 @@ class BuildDir : BuildLogUser {
   // they are ninja's own children, in the program's directory. A graph that states how it is made is made first.
   Outcome Build(const std::vector<std::string>& goals, const BuildConfig& config, Status& status,
                 std::unique_ptr<CommandRunner> runner = nullptr);
+
+  // `-n`, for whether it says "no work to do": the goals are up to date, and nothing is run or written.
+  std::expected<bool, std::string> UpToDate(const std::vector<std::string>& goals);
 
   // `-t deps`: what the commands of `goals` said they had read; of every output where none is named.
   struct Dependencies {
@@ -258,11 +271,19 @@ module :private;
 namespace ninja {
 namespace {
 
-// `Fatal` in a program that is not ninja: thrown, and given back by BuildDir.
-const bool kFatalIsThrown = [] {
+// `Fatal` in a program that is not ninja: thrown, and given back by BuildDir. The host's rules: those of the system the
+// program runs upon, which is the one it was built for except in an image.
+const bool kStarted = [] {
   g_fatal_handler = [](const char* msg) { throw FatalError(msg); };
+  g_windows_host = mcpplibs::os::host() == mcpplibs::os::platform::windows;
   return true;
 }();
+
+#ifdef _WIN32
+constexpr bool kBuiltForWindows = true;
+#else
+constexpr bool kBuiltForWindows = false;
+#endif
 
 std::string Text(const char* msg, va_list ap) {
   va_list again;
@@ -275,6 +296,12 @@ std::string Text(const char* msg, va_list ap) {
   text.pop_back();
   return text;
 }
+
+// The disk of a question: a Builder removes its lock when it goes, which may be the one of a build that runs.
+struct AskedDisk final : RootedDisk {
+  using RootedDisk::RootedDisk;
+  int RemoveFile(const std::string&) override { return 1; }
+};
 
 // What `call` gives, or the text of the `Fatal` that ended it.
 template <class Call>
@@ -289,16 +316,23 @@ auto Caught(Call call) -> decltype(call()) {
 }  // namespace
 
 std::string RootedDisk::At(const std::string& path) const {
-  const std::filesystem::path given(path);
-  if (root_.empty() || given.is_absolute() || given.has_root_name()) return path;
-  return root_ + "/" + path;
+  const bool rooted = path.starts_with('/') || (g_windows_host && (path.starts_with('\\') || path.substr(1, 1) == ":"));
+  return root_.empty() || rooted ? path : root_ + "/" + path;
 }
+// In an image on Windows a time is nanoseconds since 1970; ninja's logs there hold tenths of a microsecond since 2000.
 TimeStamp RootedDisk::Stat(const std::string& path, std::string* err) const {
-  return RealDiskInterface::Stat(At(path), err);
+  const TimeStamp time = RealDiskInterface::Stat(At(path), err);
+  if (kBuiltForWindows || !g_windows_host || time <= 0) return time;
+  constexpr TimeStamp kFrom1970To2000 = 946684800LL * 10000000;
+  return std::max<TimeStamp>(time / 100 - kFrom1970To2000, 1);
 }
 bool RootedDisk::MakeDir(const std::string& path) { return RealDiskInterface::MakeDir(At(path)); }
 bool RootedDisk::WriteFile(const std::string& path, const std::string& contents, bool crlf_on_windows) {
-  return RealDiskInterface::WriteFile(At(path), contents, crlf_on_windows);
+  if (kBuiltForWindows || !g_windows_host || !crlf_on_windows)
+    return RealDiskInterface::WriteFile(At(path), contents, crlf_on_windows);
+  std::string lines;
+  for (const char c : contents) lines += c == '\n' ? "\r\n" : std::string(1, c);
+  return RealDiskInterface::WriteFile(At(path), lines, false);
 }
 FileReader::Status RootedDisk::ReadFile(const std::string& path, std::string* contents, std::string* err) {
   return RealDiskInterface::ReadFile(At(path), contents, err);
@@ -325,7 +359,7 @@ void Reporter::Error(const char* msg, ...) {
 }
 
 std::expected<std::unique_ptr<BuildDir>, std::string> BuildDir::Open(const std::string& dir, Options options) {
-  (void)kFatalIsThrown;
+  (void)kStarted;
   return Caught([&]() -> std::expected<std::unique_ptr<BuildDir>, std::string> {
     std::unique_ptr<BuildDir> self(new BuildDir(dir, std::move(options)));
     if (auto why = self->Load(); !why.empty()) return std::unexpected(std::move(why));
@@ -452,6 +486,22 @@ BuildDir::Outcome BuildDir::Build(const std::vector<std::string>& goals, const B
   } catch (const FatalError& e) {
     return {ExitFailure, false, e.what()};
   }
+}
+
+std::expected<bool, std::string> BuildDir::UpToDate(const std::vector<std::string>& goals) {
+  return Caught([&]() -> std::expected<bool, std::string> {
+    const auto nodes = NodesOf(goals);
+    if (!nodes) return std::unexpected(nodes.error());
+    BuildConfig config;
+    config.dry_run = true;
+    Reporter untold;
+    AskedDisk disk(disk_.root());
+    Builder builder(state_.get(), config, build_log_.get(), deps_log_.get(), &disk, &untold, GetTimeMillis());
+    std::string err;
+    for (Node* goal : *nodes)
+      if (!builder.AddTarget(goal, &err) && !err.empty()) return std::unexpected(err);
+    return builder.AlreadyUpToDate();
+  });
 }
 
 std::expected<std::vector<BuildDir::Dependencies>, std::string> BuildDir::DependenciesOf(

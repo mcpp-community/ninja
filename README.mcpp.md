@@ -1,12 +1,19 @@
 # ninja 1.13.2-mcpp.2
 
-This branch is ninja v1.13.2 with two additions; `src/` is upstream's otherwise.
+This branch is ninja v1.13.2 with what is stated here; `src/` is upstream's otherwise.
 
-**One correction**: the first commit of ninja-build/ninja#2840, which replaces two iterator loops in
-`Plan::EdgeFinished` and `Plan::NodeFinished` (`src/build.cc`) with index loops. Loading a dyndep file while an edge
-finishes appends to the containers those loops walk, which invalidates their iterators (ninja-build/ninja#2662). It
-goes when an upstream release contains it. The module and the program are built from the same corrected source;
-`tests/module.cpp` holds a graph that runs into it, and `mcpp test --profile asan` fails on that graph without it.
+**Two corrections**, of what happens when a dyndep file is loaded in the middle of a build. Each goes when an upstream
+release contains it. The module and the program are built from the same corrected source, and `tests/module.cpp` holds a
+graph that runs into each.
+
+- The first commit of ninja-build/ninja#2840, which replaces two iterator loops in `Plan::EdgeFinished` and
+  `Plan::NodeFinished` (`src/build.cc`) with index loops. Loading a dyndep file while an edge finishes appends to the
+  containers those loops walk, which invalidates their iterators (ninja-build/ninja#2662). `mcpp test --profile asan`
+  fails on the graph without it.
+- An edge whose record in `.ninja_deps` is missing stays out of date until it has run (`DependencyScan::RecomputeNodeDirty`,
+  `src/graph.cc`). A loaded dyndep file has the edges that depend on it visited again, and the second visit, which does
+  not look for the record, took such an edge for up to date: what needs its output was started before it had run, or
+  the assertion in `Plan::RefreshDyndepDependents` failed where assertions are compiled in.
 
 **A library** (from 1.13.2-mcpp.2): `mcpp.toml` builds `modules/ninja.cppm`, the C++ module `ninja`, and the program
 `ninja` from the same sources. `src/` has two statements for it: `g_fatal_handler`, what takes the text of a `Fatal()`

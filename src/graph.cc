@@ -109,9 +109,14 @@ bool DependencyScan::RecomputeNodeDirty(Node* node, std::vector<Node*>* stack,
   edge->mark_ = Edge::VisitInStack;
   stack->push_back(node);
 
-  bool dirty = false;
+  // The record of what the command read is looked for on the first encounter
+  // only.  That it is missing stands until the edge has run: a dyndep file
+  // loaded during the build has its dependents visited again, and an edge then
+  // taken for clean was ready before it had run.
+  if (!edge->deps_loaded_)
+    edge->deps_missing_ = false;
+  bool dirty = edge->deps_missing_;
   edge->outputs_ready_ = true;
-  edge->deps_missing_ = false;
 
   if (!edge->deps_loaded_) {
     // This is our first encounter with this edge.

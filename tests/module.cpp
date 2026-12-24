@@ -218,3 +218,44 @@ UTest AConsumerIsFoundWhileTheConsumersAreWalked{"BuildDir.AConsumerIsFoundWhile
   fs::last_write_time(dir.at / "a", fs::file_time_type::clock::now() + std::chrono::hours{1});
   expect(eq(build(), expected)) << "every consumer of `n`, the one found last with them, and not `dd`";
 }};
+
+// The branch's correction. The log of what the commands read is gone, and with it what `out`'s said: it runs again, up
+// to date as it looks. The dyndep file `dd`, loaded in the middle of the build, has `out` looked at once more: it is
+// still to run, and `user` waits for it, also when `z`, the other input of `user`, ends in between.
+UTest AnEdgeWithoutItsRecordRunsBeforeWhatNeedsIt{"BuildDir.AnEdgeWithoutItsRecordRunsBeforeWhatNeedsIt", [] {
+  // Two commands at once, and the first started ends first; the log has their ends too.
+  struct TwoCommands : Commands {
+    using Commands::Commands;
+    std::size_t CanRunMore() const override { return 2 - waiting.size(); }
+    bool WaitForCommand(Result* result) override {
+      if (!Commands::WaitForCommand(result)) return false;
+      log->push_back("end of " + result->edge->outputs_.front()->path());
+      return true;
+    }
+  };
+  const Dir dir;
+  dir.write("build.ninja", "rule copy\n  command = copy $in $out\n"
+                           "rule noted\n  command = copy $in $out\n  depfile = $out.d\n  deps = gcc\n"
+                           "build dd: copy dd.in\nbuild z: copy a\n"
+                           "build out: noted b || dd\n  dyndep = dd\n"
+                           "build user: copy out | z\ndefault user\n");
+  dir.write("dd.in", "ninja_dyndep_version = 1\nbuild out: dyndep\n");
+  for (const char* file : {"a", "b", "extra.h"}) dir.write(file, "text");
+  const auto build = [&] {
+    std::vector<std::string> ran;
+    auto opened = ninja::BuildDir::Open(dir.at.string());
+    expect(fatal(opened.has_value())) << (opened ? "" : opened.error());
+    Told told;
+    const auto outcome = (*opened)->Build({}, ninja::BuildConfig{}, told, std::make_unique<TwoCommands>(dir.at, &ran));
+    expect(eq(static_cast<int>(outcome.status), 0)) << outcome.why << told.said;
+    return ran;
+  };
+  const std::vector<std::string> whole{"copy dd.in dd", "copy a z", "end of dd", "copy b out", "end of z",
+                                       "end of out", "copy out user", "end of user"};
+  expect(eq(build(), whole));
+  expect(eq(build(), std::vector<std::string>{}));
+
+  fs::remove(dir.at / ".ninja_deps");
+  for (const char* file : {"a", "dd.in"}) fs::last_write_time(dir.at / file, fs::file_time_type::clock::now() + std::chrono::hours{1});
+  expect(eq(build(), whole));
+}};
